@@ -176,7 +176,12 @@ test('legacy Pi pauses omit the input warning and still need explicit resume', a
     const liveActive = await session.goalState?.();
     assert.equal(liveActive?.status, 'active');
     assert.equal(liveActive?.objective, 'sample-project-maintenance');
-    assert.ok(goalSnapshots.some(g => g?.status === 'active'));
+    // Settlement resolves the prompt before the asynchronous card refresh.
+    const deadline = Date.now() + 2000;
+    while (!goalSnapshots.some(g => g?.status === 'active')) {
+      assert.ok(Date.now() < deadline, 'missing active goal notification');
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
     await session.controlGoal!('pause');
     const manual = await session.goalState?.();
     assert.equal(manual?.status, 'paused');
