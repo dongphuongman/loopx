@@ -3740,7 +3740,9 @@ export class ThreadManager {
         await sent.then(() => {
           if (this.store.getThread(threadId)) this.emitThreadEvent(threadId, run.turnId, 'turn.steered', { text: chosen.text });
         }, error => {
-          if (!run.cancelRequested) this.restoreQueueError(threadId, chosen, error);
+          // Stop may have already returned the remaining queue. This item
+          // was claimed separately, so keep one manual retry even then.
+          this.restoreQueueError(threadId, chosen, error);
         });
       } finally {
         this.finishQueueDispatch(threadId);
@@ -3776,9 +3778,10 @@ export class ThreadManager {
   }
 
   private restoreQueueError(threadId: string, q: QueuedTurn, error: unknown): void {
-    if (this.store.getThread(threadId)) this.setQueue(threadId, [
-      { ...q, error: error instanceof Error ? error.message : String(error) }, ...(this.queues.get(threadId) ?? []),
-    ]);
+    if (!this.store.getThread(threadId)) return;
+    const message = error instanceof Error ? error.message : String(error);
+    // An empty host error must not turn a rejection into an automatic retry.
+    this.setQueue(threadId, [{ ...q, error: message || 'Message delivery failed' }, ...(this.queues.get(threadId) ?? [])]);
   }
 
   private setQueue(threadId: string, queue: QueuedTurn[]): void {

@@ -2367,6 +2367,26 @@ test('queue: Pi priority text reaches the running turn and queued work follows i
   assert.deepEqual(log.filter(e => e.type === 'turn.steered').map(e => [e.turnId, e.data.text]), [[owner.turnId, 'finish sample']]);
 });
 
+test('queue: Stop and a late Pi rejection leave one recoverable message and no automatic replay', async () => {
+  const { id } = await newThread({ agent: 'pi' });
+  const path = `/api/threads/${id}`;
+  await post(path + '/turns', { text: 'slow start' });
+  await waitFor(async () => (await events(id)).find(e => e.type === 'message.delta'));
+  await post(path + '/turns', { text: 'later', queue: true });
+  const pending = await post(path + '/turns', { text: 'reject after stop', queue: true });
+  const { id: queued } = await pending.json() as { id: string };
+  const sending = post(`${path}/queue/${queued}/now`);
+  await waitFor(async () => (await viewOf(id)).queued.length === 1 ? true : null);
+  assert.deepEqual(await (await post(path + '/cancel')).json(), { dropped: ['later'] });
+  assert.equal((await sending).status, 204);
+  await waitFor(async () => (await viewOf(id)).status === 'idle' ? true : null);
+  assert.deepEqual((await viewOf(id)).queued.map(q => [q.id, q.text]), [[queued, 'reject after stop']]);
+  assert.equal((await events(id)).some(e => e.type === 'turn.steered'), false);
+  assert.deepEqual(await turnTexts(id), ['slow start']);
+  assert.deepEqual(await (await post(path + '/cancel')).json(), { dropped: ['reject after stop'] });
+  assert.deepEqual((await viewOf(id)).queued, []);
+});
+
 test('claude: work the agent starts between prompts is a turn of its own, and messages wait behind it', async () => {
   const thread = await newThread({ agent: 'claude' });
   await post(`/api/threads/${thread.id}/turns`, { text: 'background later' });

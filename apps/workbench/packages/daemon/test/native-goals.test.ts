@@ -172,10 +172,26 @@ for (const [agent, Adapter] of [['pi', PiRpcAdapter], ['codex', CodexAppServerAd
       }
       assert.equal(events().filter(e => e.type === 'turn.started').length, 1);
       assert.equal(events().some(e => e.type === 'turn.done' || e.type === 'turn.error'), false);
-      await manager.cancelTurn(id);
+      // Stop is permitted while the priority request is awaiting its reply.
+      const pending = agent === 'pi' ? manager.threadView(id).queued[0].id : await queue('last detail');
+      const sending = manager.sendQueuedNow(id, pending);
+      const { dropped } = await manager.cancelTurn(id);
+      await sending;
       await waitFor('turn.done');
       assert.equal(events().find(e => e.type === 'turn.done')?.data.stopReason, 'cancelled');
+      const errors = manager.threadView(id).queued;
+      const accepted = events().filter(e => e.type === 'turn.steered').map(e => e.data.text);
+      assert.deepEqual(dropped, ['/compact', 'next turn']);
+      if (agent === 'pi') {
+        assert.deepEqual(accepted, ['check the sample']);
+        assert.deepEqual(errors.map(q => q.id), [pending]);
+        assert.match(errors[0].error!, /guidance declined/);
+        assert.deepEqual((await manager.cancelTurn(id)).dropped, ['reject guidance']);
+      } else {
+        assert.deepEqual(accepted, ['check the sample', 'last detail']);
+      }
       assert.deepEqual(manager.threadView(id).queued, []);
+      assert.equal(events().filter(e => e.type === 'turn.started').length, 1);
     } finally {
       await manager.shutdown();
       store.close();
