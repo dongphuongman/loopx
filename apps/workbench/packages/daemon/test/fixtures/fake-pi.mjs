@@ -1,3 +1,4 @@
+let rejectAfterStop = null;
 let pendingCompact = null;
 if (process.argv.includes('--version')) { process.stdout.write('fixture 1.2.3\n'); process.exit(0); }
 // Fake pi RPC process for tests. Speaks pi's JSONL RPC protocol on stdio.
@@ -280,6 +281,20 @@ rl.on('line', (line) => {
       return reply({ sessionId, isStreaming: running, model: currentModel, ...extra });
     }
     case 'prompt': {
+      if (cmd.streamingBehavior === 'steer') {
+        if (cmd.message === 'reject after stop') {
+          rejectAfterStop = () => reply(null, false, 'guidance declined');
+          return;
+        }
+        if (!running || cmd.message === 'reject guidance') return reply(null, false, 'guidance declined');
+        reply({ disposition: 'queued' });
+        out({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: cmd.message } });
+        if (cmd.message === 'finish sample') {
+          running = false;
+          out({ type: 'agent_settled', aborted: false });
+        }
+        return;
+      }
       if (process.env.FAKE_PI_INBOUND_RECEIPTS && (cmd.message.includes('<loopx-context kind="lark-signals">') || cmd.message.includes('<loochat-lark-signals>'))) {
         const lines = cmd.message.split('\n').filter(line => line.startsWith('{"summary":'));
         appendFileSync(process.env.FAKE_PI_INBOUND_RECEIPTS, JSON.stringify({ method: 'prompt', lines }) + '\n');
@@ -717,6 +732,7 @@ rl.on('line', (line) => {
         running = false;
         out({ type: 'agent_settled', aborted: true });
       }
+      if (rejectAfterStop) { rejectAfterStop(); rejectAfterStop = null; }
       return;
     default:
       return reply(null, false, `unknown command ${cmd.type}`);

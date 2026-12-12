@@ -945,6 +945,13 @@ class PiSession implements AgentSession {
     this.workMode = mode;
   }
 
+  steer(text: string): Promise<void> | undefined {
+    if (!this.turn?.started || this.turn.cancelRequested || this.compacting || this.activeCompaction) return;
+    // Pi checks streaming atomically with admission. Keep RPC input hooks and
+    // the same session even if the previous agent loop just settled.
+    return this.request('prompt', { message: text, streamingBehavior: 'steer' });
+  }
+
   async cancel(): Promise<void> {
     if (!this.turn && !this.compacting) return;
     if (this.turn) this.turn.cancelRequested = true;
@@ -989,6 +996,7 @@ export class PiRpcAdapter implements AgentAdapter {
   readonly reportsPromptSent = true;
   // pi has no approval flow, so there is nothing to choose.
   readonly capabilities = {
+    steering: true,
     workModes: ['execute', 'plan'] as const,
     goal: { controls: ['show', 'pause', 'clear'] as const, actions: ['show', 'pause', 'resume', 'clear'] as const, live: true },
     coordination: true,
