@@ -190,7 +190,11 @@ def test_isolated_core_rechecks_goal_before_todo_completion(tmp_path, monkeypatc
     monkeypatch.setattr(executor, "terminal_closeout_requirement", record_closeout)
     output = io.StringIO()
     with contextlib.redirect_stdout(output):
-        status = cli_main(_managed_writeback_args(project, runtime, registry, executable))
+        args = _managed_writeback_args(project, runtime, registry, executable)
+        if another_todo:
+            # Exercise writeback admission after choosing one of two equally eligible Todos.
+            args.extend(["--todo-id", "todo_fixture0001"])
+        status = cli_main(args)
     payload = json.loads(output.getvalue())
     assert closeouts == [(not another_todo, None)], payload
     assert checks == ["isolated_codex_durable_writeback"], payload
