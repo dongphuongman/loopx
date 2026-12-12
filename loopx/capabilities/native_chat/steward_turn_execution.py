@@ -349,12 +349,20 @@ def execute_steward_turn(
         nonlocal managed_lease, managed_lease_request, preparation_status
         from ...control_plane.turn_driver.codex_execution_preparation import compact_execution_preparation_request
 
-        preparation = as_optional_dict(compact_execution_preparation_request(decision))
-        if preparation is None:
-            return None
+        claim = as_optional_dict(compact_execution_preparation_request(decision))
+        preparation = claim or as_mapping(decision.get("execution_preparation"))
+        if claim is None:
+            # A preclaimed hard lease can already be ready for Quota. Transfer
+            # it before admission records a proof, then re-read the same Todo
+            # through the ordinary preparation path, just like a new claim.
+            if (managed_lease is not None or preparation.get("schema_version") != "execution_preparation_v0"
+                    or preparation.get("state") != "ready" or preparation.get("handoff_mode") != "hard_lease"
+                    or decision.get("normal_delivery_allowed") is not True or preparation.get("delivery_allowed") is not True):
+                return None
         todo_id = str(preparation["todo_id"])
         if (
-            preparation["goal_id"] != actor["goal_id"]
+            decision.get("goal_id") != actor["goal_id"]
+            or as_mapping(decision.get("selected_todo")).get("todo_id") != todo_id
             or preparation["agent_id"] != actor["agent_id"]
             or preparation.get("turn_instance_id", request["turn_instance_id"]) != request["turn_instance_id"]
             or (request["todo_id"] is not None and todo_id != request["todo_id"])
@@ -373,7 +381,9 @@ def execute_steward_turn(
                 raise
         managed_lease_request = {**request, "todo_id": todo_id}
         managed_lease = managed_leases.enter_context(
-            host._task_execution_lease(managed_lease_request, turn_id, claim_args=cast(list[str], preparation["claim_args"]))
+            host._task_execution_lease(
+                managed_lease_request, turn_id, claim_args=cast(list[str], claim["claim_args"]) if claim else None,
+            )
         )
         return todo_id
 
