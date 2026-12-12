@@ -571,6 +571,8 @@ def test_adopt_claim_lease_transfer_blocks_second_live_turn_and_preserves_first_
         )
         assert rc == 0, added
         todo_id = added["todo_id"]
+        rc, available = run_cli("task-lease", "inspect", "--goal-id", "g1", "--todo-id", todo_id)
+        assert rc == 0 and available["active"] is False
         rc, claimed = run_cli(
             "todo", "claim", "--goal-id", "g1", "--todo-id", todo_id, "--agent-id", "worker", "--claimed-by", "worker",
         )
@@ -594,6 +596,26 @@ def test_adopt_claim_lease_transfer_blocks_second_live_turn_and_preserves_first_
         assert rc == 0 and inspected["active"] is True
         assert inspected["lease"]["idempotency_key"] == "turn-exec-1"
         assert inspected["lease"]["version"] == 2 and inspected["lease"]["lease_epoch"] == 2
+
+        # A managed claim based on the old inspection must not renew the current lease.
+        command = steward_commands.native_command
+
+        def stale_inspect(controller, argv, **kwargs):
+            if argv[:2] == ["task-lease", "inspect"]:
+                return available
+            return command(controller, argv, **kwargs)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(steward_commands, "native_command", stale_inspect)
+            with pytest.raises(steward_commands.NativeStewardCommandError) as rejected:
+                steward_commands.acquire_steward_task_lease(
+                    ctrl, req2, "t2-auto", recovery=False, admission_retry=False,
+                    claim_args=["todo", "claim", "--goal-id", "g1", "--todo-id", todo_id,
+                                "--agent-id", "worker", "--claimed-by", "worker"],
+                )
+        assert rejected.value.payload["error_code"] == "provider_revision_mismatch"
+        rc, current = run_cli("task-lease", "inspect", "--goal-id", "g1", "--todo-id", todo_id)
+        assert rc == 0 and current["lease"] == lease1
 
         resumed = steward_commands.acquire_steward_task_lease(
             ctrl, {**req1, "resume_turn_key": "sha256:" + "1" * 64}, "t1",
